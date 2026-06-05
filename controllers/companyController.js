@@ -1,5 +1,4 @@
 const { Company, Job, Application, User } = require('../models');
-// const { Op } = require('sequelize');
 const path = require('path');
 const fs = require('fs');
 
@@ -262,52 +261,19 @@ const getCompanyDashboardStats = async (req, res) => {
 // @route   POST /api/companies/logo
 // @access  Private (Company only)
 const uploadLogo = async (req, res, next) => {
-    /*try {
-        if (!req.file) {
-            return res.status(400).json({ success: false, message: 'Please upload a file' });
-        }
-
-        const company = await Company.findByPk(req.company.id);
-
-        if (!company) {
-            return res.status(404).json({ success: false, message: 'Company not found' });
-        }
-
-        // Delete old logo if exists
-        if (company.logoUrl) {
-            const oldPath = path.join(__dirname, '..', company.logoUrl);
-            if (fs.existsSync(oldPath)) {
-                fs.unlinkSync(oldPath);
-            }
-        }
-
-        company.logoUrl = `/uploads/logos/${req.file.filename}`;
-        await company.save();
-
-        const data = {...company.toJSON()};
-        delete data.password;
-
-        res.status(200).json({
-            success: true,
-            message: 'Logo uploaded successfully',
-            data: data
-        });
-    } catch (error) {
-        next(error);
-    }*/
-
-    try {
+ try {
         if (!req.file) return res.status(400).json({ success: false, message: 'Please upload a file' });
 
         const company = await Company.findById(req.company._id);
         if (!company) return res.status(404).json({ success: false, message: 'Company not found' });
 
-        if (company.logoUrl) {
-            const oldPath = path.join(__dirname, '..', company.logoUrl);
-            if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
+        // Delete old logo from Cloudinary if exists
+        if (company.logoPublicId) {
+            await cloudinary.uploader.destroy(company.logoPublicId, { resource_type: 'image' });
         }
 
-        company.logoUrl = `/uploads/logos/${req.file.filename}`;
+        company.logoUrl = req.file.path;          // Cloudinary URL
+        company.logoPublicId = req.file.filename; // Cloudinary public_id
         await company.save();
 
         const data = company.toObject();

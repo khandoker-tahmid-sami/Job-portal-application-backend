@@ -1,6 +1,5 @@
 const { User } = require('../models');
-const fs = require('fs');
-const path = require('path');
+const cloudinary = require('../config/cloudinary')
 
 // @desc    Get user profile
 // @route   GET /api/users/profile
@@ -140,54 +139,19 @@ const updateUserProfile = async (req, res) => {
 // @route   POST /api/users/resume
 // @access  Private (User)
 const uploadResume = async (req, res) => {
-    /*try {
-        if (!req.file) {
-            return res.status(400).json({ success: false, message: 'Please upload a file' });
-        }
-
-        const user = await User.findByPk(req.user.id);
-
-        if (!user) {
-            return res.status(404).json({ success: false, message: 'User not found' });
-        }
-
-        // Delete old resume if exists
-        // if (user.resumeUrl) {
-        //     const oldPath = path.join(__dirname, '..', user.resumeUrl);
-        //     if (fs.existsSync(oldPath)) {
-        //         fs.unlinkSync(oldPath);
-        //     }
-        // }
-
-        // Save relative path and metadata
-        user.resumeUrl = `/uploads/resumes/${req.file.filename}`;
-        user.resumeOriginalName = req.file.originalname;
-        user.resumeSize = (req.file.size / 1024 / 1024).toFixed(2) + ' MB'; // Convert to MB string
-        user.resumeUploadDate = Date.now();
-
-        await user.save();
-
-        res.status(200).json({
-            success: true,
-            data: {
-                resumeUrl: user.resumeUrl,
-                resumeOriginalName: user.resumeOriginalName,
-                resumeSize: user.resumeSize,
-                resumeUploadDate: user.resumeUploadDate
-            }
-        });
-    } catch (error) {
-        console.error(error);
-        res.status(500).json({ success: false, message: 'Server Error' });
-    }*/
-
     try {
         if (!req.file) return res.status(400).json({ success: false, message: 'Please upload a file' });
 
         const user = await User.findById(req.user._id);
         if (!user) return res.status(404).json({ success: false, message: 'User not found' });
 
-        user.resumeUrl = `/uploads/resumes/${req.file.filename}`;
+        // Delete old resume from Cloudinary if exists
+        if (user.resumePublicId) {
+            await cloudinary.uploader.destroy(user.resumePublicId, { resource_type: 'raw' });
+        }
+
+        user.resumeUrl = req.file.path;                  // Cloudinary URL
+        user.resumePublicId = req.file.filename;         // Cloudinary public_id
         user.resumeOriginalName = req.file.originalname;
         user.resumeSize = (req.file.size / 1024 / 1024).toFixed(2) + ' MB';
         user.resumeUploadDate = Date.now();
@@ -213,50 +177,19 @@ const uploadResume = async (req, res) => {
 // @route   POST /api/users/profile-picture
 // @access  Private (User only)
 const uploadProfilePicture = async (req, res, next) => {
-    /*try {
-        if (!req.file) {
-            return res.status(400).json({ success: false, message: 'Please upload a file' });
-        }
-
-        const user = await User.findByPk(req.user.id);
-
-        if (!user) {
-            return res.status(404).json({ success: false, message: 'User not found' });
-        }
-
-        // Delete old profile picture if exists
-        if (user.profilePictureUrl) {
-            const oldPath = path.join(__dirname, '..', user.profilePictureUrl);
-            if (fs.existsSync(oldPath)) {
-                fs.unlinkSync(oldPath);
-            }
-        }
-
-        user.profilePictureUrl = `/uploads/profiles/${req.file.filename}`;
-        await user.save();
-        user.password = undefined;
-
-        res.status(200).json({
-            success: true,
-            message: 'Profile picture uploaded successfully',
-            data: user
-        });
-    } catch (error) {
-        next(error);
-    }*/
-
     try {
         if (!req.file) return res.status(400).json({ success: false, message: 'Please upload a file' });
 
         const user = await User.findById(req.user._id);
         if (!user) return res.status(404).json({ success: false, message: 'User not found' });
 
-        if (user.profilePictureUrl) {
-            const oldPath = path.join(__dirname, '..', user.profilePictureUrl);
-            if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
+        // Delete old profile picture from Cloudinary if exists
+        if (user.profilePicturePublicId) {
+            await cloudinary.uploader.destroy(user.profilePicturePublicId, { resource_type: 'image' });
         }
 
-        user.profilePictureUrl = `/uploads/profiles/${req.file.filename}`;
+        user.profilePictureUrl = req.file.path;          // Cloudinary URL
+        user.profilePicturePublicId = req.file.filename; // Cloudinary public_id
         await user.save();
         user.password = undefined;
 

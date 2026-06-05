@@ -1786,3 +1786,485 @@ protect adds → req.user, req.company, req.userRole
 getMe reads → req.user, req.company, req.userRole
 
 That is how getMe knows who is making the request without you passing anything in the body.
+
+
+
+
+
+
+
+
+***********************Implement Cloudinary for image uploads*************************
+
+Step 2 — Install Packages
+Run this in your terminal:
+
+
+npm install cloudinary multer-storage-cloudinary
+
+Step 3 — Add to .env
+
+CLOUDINARY_CLOUD_NAME=your_cloud_name
+CLOUDINARY_API_KEY=your_api_key
+CLOUDINARY_API_SECRET=your_api_secret
+
+Step 4 — Create config/cloudinary.js (new file)
+
+const cloudinary = require('cloudinary').v2;
+
+cloudinary.config({
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+    api_key: process.env.CLOUDINARY_API_KEY,
+    api_secret: process.env.CLOUDINARY_API_SECRET
+});
+
+module.exports = cloudinary;
+
+
+
+Step 5 — Update middleware/imageUpload.js
+
+
+const multer = require('multer');
+const { CloudinaryStorage } = require('multer-storage-cloudinary');
+const cloudinary = require('../config/cloudinary');
+
+const storage = new CloudinaryStorage({
+    cloudinary,
+    params: (req, file) => {
+        let folder = 'job-portal/misc';
+        if (file.fieldname === 'profilePicture') folder = 'job-portal/profiles';
+        else if (file.fieldname === 'logo') folder = 'job-portal/logos';
+
+        return {
+            folder,
+            allowed_formats: ['jpeg', 'jpg', 'png', 'gif', 'svg', 'webp'],
+            resource_type: 'image'
+        };
+    }
+});
+
+const imageUpload = multer({
+    storage,
+    limits: { fileSize: 5000000 }
+});
+
+module.exports = imageUpload;
+
+
+Step 5 — Update middleware/upload.js (resumes)
+Replace the entire file with:
+
+
+const multer = require('multer');
+const { CloudinaryStorage } = require('multer-storage-cloudinary');
+const cloudinary = require('../config/cloudinary');
+
+//Now its wokring when you download the file from cloudinary, its coming with extension. Previously it does not coming with extension. And you could not the see the file after downloading.
+
+
+const storage = new CloudinaryStorage({
+  cloudinary,
+  params: (req, file) => {
+    const ext = path.extname(file.originalname); // e.g. ".pdf"
+    const baseName = path.basename(file.originalname, ext); // e.g. "my-resume"
+    const publicId = `${baseName}-${Date.now()}${ext}`; // e.g. "my-resume-1716547200000.pdf"
+
+    return {
+      folder: "job-portal/resumes",
+      allowed_formats: ["pdf", "doc", "docx"],
+      resource_type: "raw",
+      public_id: publicId,
+    };
+  },
+});
+
+const upload = multer({
+    storage,
+    limits: { fileSize: 5000000 }
+});
+
+module.exports = upload;
+
+
+Step 7 — Add publicId fields to models/User.js
+
+Add these two fields inside the userSchema:
+
+
+profilePicturePublicId: String,
+resumePublicId: String,
+So the schema looks like:
+
+
+resumeUrl: String,
+resumeOriginalName: String,
+resumeSize: String,
+resumeUploadDate: Date,
+profilePictureUrl: String,
+profilePicturePublicId: String,   // ADD THIS
+resumePublicId: String,           // ADD THIS
+
+
+
+Step 7 — Add logoPublicId field to models/Company.js
+
+Add this field inside the companySchema:
+
+
+logoUrl: String,
+logoPublicId: String,   // ADD THIS
+
+Step 6 — Update controllers/userController.js
+
+At the top, replace:
+
+
+const fs = require('fs');
+const path = require('path');
+With:
+
+
+const cloudinary = require('../config/cloudinary');
+Replace uploadResume function:
+
+
+const uploadResume = async (req, res) => {
+    try {
+        if (!req.file) return res.status(400).json({ success: false, message: 'Please upload a file' });
+
+        const user = await User.findById(req.user._id);
+        if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+
+        // Delete old resume from Cloudinary if exists
+        if (user.resumePublicId) {
+            await cloudinary.uploader.destroy(user.resumePublicId, { resource_type: 'raw' });
+        }
+
+        user.resumeUrl = req.file.path;                  // Cloudinary URL
+        user.resumePublicId = req.file.filename;         // Cloudinary public_id
+        user.resumeOriginalName = req.file.originalname;
+        user.resumeSize = (req.file.size / 1024 / 1024).toFixed(2) + ' MB';
+        user.resumeUploadDate = Date.now();
+
+        await user.save();
+
+        res.status(200).json({
+            success: true,
+            data: {
+                resumeUrl: user.resumeUrl,
+                resumeOriginalName: user.resumeOriginalName,
+                resumeSize: user.resumeSize,
+                resumeUploadDate: user.resumeUploadDate
+            }
+        });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ success: false, message: 'Server Error' });
+    }
+};
+
+Replace uploadProfilePicture function:
+
+
+const uploadProfilePicture = async (req, res, next) => {
+    try {
+        if (!req.file) return res.status(400).json({ success: false, message: 'Please upload a file' });
+
+        const user = await User.findById(req.user._id);
+        if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+
+        // Delete old profile picture from Cloudinary if exists
+        if (user.profilePicturePublicId) {
+            await cloudinary.uploader.destroy(user.profilePicturePublicId, { resource_type: 'image' });
+        }
+
+        user.profilePictureUrl = req.file.path;          // Cloudinary URL
+        user.profilePicturePublicId = req.file.filename; // Cloudinary public_id
+        await user.save();
+        user.password = undefined;
+
+        res.status(200).json({ success: true, message: 'Profile picture uploaded successfully', data: user });
+    } catch (error) {
+        next(error);
+    }
+};
+
+
+Step 6 — Update controllers/companyController.js
+
+At the top, replace:
+
+
+const path = require('path');
+const fs = require('fs');
+With:
+
+
+const cloudinary = require('../config/cloudinary');
+Replace uploadLogo function:
+
+
+const uploadLogo = async (req, res, next) => {
+    try {
+        if (!req.file) return res.status(400).json({ success: false, message: 'Please upload a file' });
+
+        const company = await Company.findById(req.company._id);
+        if (!company) return res.status(404).json({ success: false, message: 'Company not found' });
+
+        // Delete old logo from Cloudinary if exists
+        if (company.logoPublicId) {
+            await cloudinary.uploader.destroy(company.logoPublicId, { resource_type: 'image' });
+        }
+
+        company.logoUrl = req.file.path;          // Cloudinary URL
+        company.logoPublicId = req.file.filename; // Cloudinary public_id
+        await company.save();
+
+        const data = company.toObject();
+        delete data.password;
+
+        res.status(200).json({ success: true, message: 'Logo uploaded successfully', data });
+    } catch (error) {
+        next(error);
+    }
+};
+
+Step 8 — Remove from server.js
+Delete this line:
+
+
+app.use("/uploads", express.static(path.join(__dirname, "uploads")));
+And if path is no longer used anywhere else in server.js, also remove:
+
+
+const path = require('path');
+
+Step 9 — Delete the uploads/ folder
+Once everything is working, you can delete the entire uploads/ folder from the project — it is no longer needed.
+
+That's all the code. Apply each step one by one, then test by uploading a profile picture or resume and checking that the returned URL starts with https://res.cloudinary.com/....
+
+
+
+
+****************************Missing features that I can implement later**********************************
+
+Now I have a complete picture of your project. Here is everything that is missing, grouped by priority.
+
+🔴 Critical — Security (Fix Before Deploying)
+1. CORS is wide open
+In server.js:14, origin: "*" means any website can call your API. In production it should only allow your frontend:
+
+
+origin: "https://yourfrontend.com"
+
+2. No rate limiting
+Your login and register endpoints have no protection against brute force attacks. Someone can try 10,000 passwords in seconds. You need express-rate-limit:
+
+
+npm install express-rate-limit
+Applied specifically to /api/auth routes.
+
+3. No security headers (Helmet)
+By default Express exposes information about itself (e.g. X-Powered-By: Express) and is missing many important HTTP security headers. helmet fixes all of this in one line:
+
+
+npm install helmet
+4. No NoSQL injection protection
+In your login, someone can send { "email": { "$gt": "" } } and bypass authentication. You need express-mongo-sanitize:
+
+
+npm install express-mongo-sanitize
+5. console.log(entity) in login — security leak
+In controllers/authController.js:115, you have:
+
+
+console.log(entity)   // ← prints the full user object including password hash to logs
+This needs to be deleted immediately.
+
+6. JWT token is 30 days — too long
+In controllers/authController.js:8:
+
+
+expiresIn: '30d'  // ← if stolen, attacker has 30 days
+Production standard is 15m to 1d with a refresh token system.
+
+🟡 Important — Missing Features
+7. No password reset flow
+There is no forgot password or reset password endpoint. Users who forget their password are stuck. This needs:
+
+A forgot password endpoint that sends an email with a reset link
+A reset password endpoint that accepts a token and new password
+An email service (Nodemailer + SendGrid or Resend)
+8. No email service
+No emails are sent anywhere — not for registration confirmation, not for job application received, not for application status updates. You need Nodemailer:
+
+
+npm install nodemailer
+9. No input validation
+Your controllers only check if fields exist, not if they are valid:
+
+No email format check
+No password minimum length
+No string length limits
+Someone can register with password: "a" or email: "notanemail". You need express-validator or joi.
+
+🟠 Production Operations
+10. Morgan is in dev mode
+In server.js:19:
+
+
+app.use(morgan("dev"));  // ← colorful but not suitable for production logs
+In production use "combined" format and log to a file.
+
+11. No start script in package.json
+In package.json:6, you only have:
+
+
+"scripts": {
+    "dev": "nodemon server.js"
+}
+You need a start script for production:
+
+
+"scripts": {
+    "dev": "nodemon server.js",
+    "start": "node server.js"
+}
+12. No health check endpoint
+Hosting platforms (Railway, Render, etc.) ping a health check URL to know if your server is alive. Add:
+
+
+app.get("/api/health", (req, res) => res.status(200).json({ status: "ok" }));
+13. No response compression
+API responses are not compressed. Add compression to reduce bandwidth and speed up responses:
+
+
+npm install compression
+🟢 Cleanup — Low Priority
+14. Unused packages in package.json
+In package.json, these are leftover from the old SQLite setup and are never used:
+
+
+"sequelize": "^6.37.7",
+"sqlite3": "^5.1.7"
+Run:
+
+
+npm uninstall sequelize sqlite3
+15. No API versioning
+All routes are /api/.... If you ever make breaking changes, you have no way to release a v2 without breaking existing clients. The standard is:
+
+
+/api/v1/auth/login
+/api/v1/users/profile
+Summary Table
+#   Issue   Priority    Fix
+1   CORS "*"    🔴 Critical  Restrict to frontend URL
+2   No rate limiting    🔴 Critical  express-rate-limit
+3   No security headers 🔴 Critical  helmet
+4   NoSQL injection 🔴 Critical  express-mongo-sanitize
+5   console.log(entity) 🔴 Critical  Delete that line
+6   JWT 30d expiry  🔴 Critical  Shorten + add refresh tokens
+7   No password reset   🟡 Important Add forgot/reset endpoints
+8   No email service    🟡 Important Nodemailer + SendGrid
+9   No input validation 🟡 Important express-validator
+10  Morgan dev mode 🟠 Operations    Use combined in prod
+11  No start script 🟠 Operations    Add node server.js script
+12  No health check 🟠 Operations    Add /api/health route
+13  No compression  🟠 Operations    compression package
+14  Unused packages 🟢 Cleanup   Uninstall sequelize + sqlite3
+15  No API versioning   🟢 Cleanup   Add /api/v1/ prefix
+The top 5 (red) must be fixed before you go live. Want me to write the code for any of these?
+
+
+
+
+**********************Rate Limit implementation***************************
+
+Here is exactly how to implement it. Two steps only.
+
+Step 1 — Install the package
+
+npm install express-rate-limit
+Step 2 — Update routes/authRoutes.js
+Replace the entire file with this:
+
+
+const express = require('express');
+const router = express.Router();
+const { register, login, getMe } = require('../controllers/authController');
+const { protect } = require('../middleware/auth');
+const rateLimit = require('express-rate-limit');
+
+const loginLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,  // 15 minutes
+    max: 10,                    // max 10 login attempts per 15 minutes
+    message: {
+        success: false,
+        message: 'Too many login attempts. Please try again after 15 minutes.'
+    },
+    standardHeaders: true,  // sends rate limit info in response headers
+    legacyHeaders: false
+});
+
+const registerLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,  // 1 hour
+    max: 5,                     // max 5 register attempts per hour
+    message: {
+        success: false,
+        message: 'Too many accounts created from this IP. Please try again after an hour.'
+    },
+    standardHeaders: true,
+    legacyHeaders: false
+});
+
+router.post('/register', registerLimiter, register);
+router.post('/login', loginLimiter, login);
+router.get('/me', protect, getMe);
+
+module.exports = router;
+How it works
+
+User sends POST /api/auth/login
+          ↓
+loginLimiter runs first (before your controller)
+          ↓
+Has this IP sent more than 10 requests in the last 15 minutes?
+          ↓                              ↓
+         NO                            YES
+          ↓                              ↓
+  controller runs               returns 429 error immediately
+  (login proceeds)          (controller never runs)
+Why two separate limiters?
+Limiter Limit   Why
+loginLimiter    10 per 15 min   Prevents brute force password guessing
+registerLimiter 5 per 1 hour    Prevents spam account creation
+Login gets a slightly looser limit because a real user could mistype their password a few times. Register gets a tighter limit because nobody legitimately creates 5+ accounts in an hour.
+
+What the attacker sees when blocked
+
+{
+  "success": false,
+  "message": "Too many login attempts. Please try again after 15 minutes."
+}
+With HTTP status 429 Too Many Requests.
+
+What the response headers look like (for your frontend)
+After each request your frontend receives these headers automatically:
+
+
+RateLimit-Limit: 10
+RateLimit-Remaining: 7
+RateLimit-Reset: 2026-05-24T10:15:00.000Z
+Your frontend can read RateLimit-Remaining to show the user how many attempts they have left before being blocked.
+
+
+
+
+
+
+
+***********************Forget Password and reset password implementation*********************************
+
